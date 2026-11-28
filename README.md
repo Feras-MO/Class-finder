@@ -2,7 +2,7 @@
 
 Filter the university timetable by level, term, group, day, class type, subject and start time. Installable on Android and usable offline after the first visit.
 
-**Website:** `https://feras-mo.github.io/class-finder/`
+**Website:** `https://feras-mo.github.io/Class-finder/`
 
 ## For students
 
@@ -16,7 +16,7 @@ Open it once with internet before using it offline.
 
 You need a Gemini API key from [Google AI Studio](https://aistudio.google.com).
 
-1. Open `https://feras-mo.github.io/class-finder/admin.html`.
+1. Open `https://feras-mo.github.io/Class-finder/admin.html`.
 2. Enter your API key, the level and the term (for example `Spring 2027`).
 3. If the model is busy, change the **Model** box (`gemini-3.5-flash-lite` has worked).
 4. Choose the PDF (50 MB maximum) and click **Read PDF**.
