@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f3f6f8;--card:#fff;--fg:#15232d;--muted:#566874;--line:#d5dee4;--accent:#0b6e75;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#10181d;--card:#192329;--fg:#e5eef2;--muted:#9db0ba;--line:#2d3b43;--accent:#5cc6c9;--on:#08191b;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;padding:20px 16px}
+main{max-width:640px;margin:auto}h1{margin:0;font-size:24px}h2{font-size:17px;margin:20px 0 8px}p{color:var(--muted)}
+fieldset{border:0;padding:0;margin:14px 0 0;min-width:0}legend,label{font-weight:600}label{display:block;margin-top:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+button,select,input{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:6px;padding:7px 11px;max-width:100%}
+button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.row{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 12px;margin-bottom:6px}
+.time{flex:0 0 92px;font-weight:600;font-variant-numeric:tabular-nums}.info{min-width:0}small{display:block;color:var(--muted)}
+pre{white-space:pre-wrap}
+</style>
+<title>Class Finder</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b6e75">
+<main>
+<h1>Class Finder</h1>
+<p>Check important details against the official timetable.</p>
+<label>Level <select id="level"></select></label>
+<label>Term <select id="term"></select></label>
+<div id="filters"></div>
+<button id="clear" style="margin-top:14px">Clear filters</button>
+<p id="count"></p><div id="out"></div>
+</main>
+<script>
+const DAYS=["Saturday","Sunday","Monday","Tuesday","Wednesday","Thursday","Friday"];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+
+const $=id=>document.getElementById(id);
+const KIND={L:"Lecture",EX:"Section",Lab:"Lab","Ex/Lab":"Section/Lab"};
+let all=[],table,sel;
+const store={get(){try{return JSON.parse(localStorage.getItem("choice"))||{}}catch(e){return{}}},
+ set(){try{localStorage.setItem("choice",JSON.stringify({level:$("level").value,term:$("term").value,group:[...sel.group]}))}catch(e){}}};
+const uniq=a=>[...new Set(a)];
+const options=(el,list,want)=>{el.innerHTML=list.map(v=>`<option>${esc(v)}</option>`).join("");if(list.includes(want))el.value=want};
+function pickTable(groups){
+ table=all.find(t=>t.level===$("level").value&&t.term===$("term").value);
+ const c=table.classes;
+ sel={group:new Set(groups||[]),day:new Set(),kind:new Set(),code:new Set(),time:new Set()};
+ const titles=new Map(c.map(r=>[r.code,r.title||r.code]));
+ const filters=[
+  ["group","Group",uniq(c.map(r=>r.group)).sort((a,b)=>a-b).map(g=>[g,"G"+g])],
+  ["day","Day",DAYS.filter(d=>c.some(r=>r.day===d)).map(d=>[d,d])],
+  ["kind","Type",[["L","Lectures"],["S","Sections and labs"]]],
+  ["code","Subject",[...titles].sort()],
+  ["time","Starts at",uniq(c.flatMap(r=>[r.odd,r.even]).filter(Boolean).map(t=>t.slice(0,5))).sort().map(t=>[t,t])]];
+ $("filters").innerHTML="";
+ for(const [key,label,opts] of filters){
+  const fs=document.createElement("fieldset");fs.innerHTML=`<legend>${label}</legend><div class="chips"></div>`;
+  for(const [value,text] of opts){
+   const b=document.createElement("button");b.type="button";b.textContent=text;b.setAttribute("aria-pressed",sel[key].has(value));
+   b.onclick=()=>{sel[key].has(value)?sel[key].delete(value):sel[key].add(value);b.setAttribute("aria-pressed",sel[key].has(value));render()};
+   fs.lastChild.append(b);
+  }
+  $("filters").append(fs);
+ }
+ render();
+}
+const ok=(key,v)=>!sel[key].size||sel[key].has(v);
+function render(){
+ store.set();
+ const merged=new Map();
+ for(const r of table.classes){
+  if(!(ok("group",r.group)&&ok("day",r.day)&&ok("code",r.code)&&ok("kind",r.type==="L"?"L":"S")))continue;
+  if(sel.time.size&&![r.odd,r.even].some(t=>t&&sel.time.has(t.slice(0,5))))continue;
+  const k=[r.day,r.odd,r.even,r.code,r.type,r.place].join("|");
+  if(!merged.has(k))merged.set(k,{...r,groups:[]});
+  merged.get(k).groups.push(r.group);
+ }
+ const first=r=>r.odd||r.even;
+ const list=[...merged.values()].sort((a,b)=>DAYS.indexOf(a.day)-DAYS.indexOf(b.day)||first(a).localeCompare(first(b)));
+ $("count").textContent=list.length?`${list.length} classes`:"No classes match. Remove a filter.";
+ let html="",day="";
+ for(const r of list){
+  if(r.day!==day){day=r.day;html+=`<h2>${esc(day)}</h2>`}
+  const time=r.odd===r.even?esc(r.odd).replace("-","<br>"):`<small>Odd ${esc(r.odd||"none")}</small><small>Even ${esc(r.even||"none")}</small>`;
+  html+=`<div class="row"><div class="time">${time}</div><div class="info"><b>${esc(r.title||r.code)}</b><small>${esc(r.code)}, ${esc(KIND[r.type]||r.type)}, ${esc(r.place)}</small><small>${r.groups.map(g=>"G"+esc(g)).join(", ")}</small></div></div>`;
+ }
+ $("out").innerHTML=html;
+}
+function terms(want){options($("term"),all.filter(t=>t.level===$("level").value).map(t=>t.term),want)}
+fetch("data.json").then(r=>r.json()).then(data=>{
+ all=data;const saved=store.get();
+ options($("level"),uniq(all.map(t=>t.level)).sort(),saved.level);terms(saved.term);
+ $("level").onchange=()=>{terms();pickTable()};$("term").onchange=()=>pickTable();
+ $("clear").onclick=()=>pickTable();
+ pickTable(saved.group);
+}).catch(()=>$("count").textContent="Could not load the timetables. Connect to the internet and reopen.");
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+</script>

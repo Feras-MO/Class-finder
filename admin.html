@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f3f6f8;--card:#fff;--fg:#15232d;--muted:#566874;--line:#d5dee4;--accent:#0b6e75;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#10181d;--card:#192329;--fg:#e5eef2;--muted:#9db0ba;--line:#2d3b43;--accent:#5cc6c9;--on:#08191b;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;padding:20px 16px}
+main{max-width:640px;margin:auto}h1{margin:0;font-size:24px}h2{font-size:17px;margin:20px 0 8px}p{color:var(--muted)}
+fieldset{border:0;padding:0;margin:14px 0 0;min-width:0}legend,label{font-weight:600}label{display:block;margin-top:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+button,select,input{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:6px;padding:7px 11px;max-width:100%}
+button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.row{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 12px;margin-bottom:6px}
+.time{flex:0 0 92px;font-weight:600;font-variant-numeric:tabular-nums}.info{min-width:0}small{display:block;color:var(--muted)}
+pre{white-space:pre-wrap}
+</style>
+<title>Add a timetable</title>
+<main>
+<h1>Add a timetable</h1>
+<p>Reads a PDF with Gemini, checks it, and gives you a new data.json. Your key is not saved.</p>
+<label>Gemini API key <input id="key" type="password" autocomplete="off"></label>
+<label>Model <input id="model" value="gemini-3.6-flash"></label>
+<label>Level <select id="level"><option>Level 1</option><option selected>Level 2</option><option>Level 3</option><option>Level 4</option></select></label>
+<label>Term <input id="term" placeholder="Spring 2027"></label>
+<label>Timetable PDF <input id="pdf" type="file" accept="application/pdf"></label>
+<p><button id="go">Read PDF</button></p>
+<p id="status"></p><pre id="problems"></pre>
+<p><button id="save" hidden>Download data.json</button></p>
+<div id="preview"></div>
+</main>
+<script>
+const DAYS=["Saturday","Sunday","Monday","Tuesday","Wednesday","Thursday","Friday"];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+
+const $=id=>document.getElementById(id);
+const PROMPT="Extract every class from every page of this university timetable. The group number is at the top right of each page, possibly handwritten. One object per class. day: English day name. code: course code without spaces. title: course title. type: exactly as printed (L, EX, Lab, Ex/Lab). place: without spaces. odd and even: the odd-week and even-week time as HH:MM-HH:MM in 24-hour form, empty string if that cell is empty. Copy exactly. Write UNCLEAR for anything unreadable. Do not guess.";
+const S={type:"STRING"},F={group:{type:"INTEGER"},day:S,code:S,title:S,type:S,place:S,odd:S,even:S};
+let result;
+function check(c){
+ const out=[],seen=new Set(),found={};
+ const time=/^\d\d:\d\d-\d\d:\d\d$/;
+ for(const r of c){
+  const where=`G${r.group} ${r.day} ${r.code}`;
+  if(!DAYS.includes(r.day))out.push(where+": unknown day");
+  if(Object.values(r).includes("UNCLEAR"))out.push(where+": unreadable value");
+  if(!(r.odd||r.even))out.push(where+": no time");
+  for(const w of ["odd","even"]){
+   if(!r[w])continue;
+   if(!time.test(r[w]))out.push(where+": bad time "+r[w]);
+   const k=[r.group,r.day,w,r[w]].join();
+   if(seen.has(k))out.push(`${where}: two classes at the same time (${w} week)`);
+   seen.add(k);
+  }
+  (found[r.group+" "+r.code]??=new Set()).add(r.type==="L"?"L":"other");
+ }
+ for(const [k,v] of Object.entries(found))if(v.size<2)out.push(`G${k}: only ${v.has("L")?"a lecture":"a section/lab"} found, check the PDF`);
+ const groups=[...new Set(c.map(r=>r.group))].sort((a,b)=>a-b);
+ for(let g=groups[0];g<groups.at(-1);g++)if(!groups.includes(g))out.push(`G${g}: missing`);
+ return {groups,problems:[...new Set(out)]};
+}
+const base64=file=>new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result.split(",")[1]);f.onerror=rej;f.readAsDataURL(file)});
+$("go").onclick=async()=>{
+ const key=$("key").value.trim(),term=$("term").value.trim(),level=$("level").value,file=$("pdf").files[0];
+ $("save").hidden=true;$("problems").textContent="";$("preview").innerHTML="";
+ if(!key||!term||!file){$("status").textContent="Enter the key, the term and choose a PDF.";return}
+ if(file.size>50e6){$("status").textContent="This PDF is over 50 MB. Compress or split it.";return}
+ $("go").disabled=true;$("status").textContent="Reading. This can take a few minutes.";
+ try{
+  const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent($("model").value.trim())}:generateContent`,{method:"POST",
+   headers:{"Content-Type":"application/json","x-goog-api-key":key},
+   body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:"application/pdf",data:await base64(file)}},{text:PROMPT}]}],
+    generationConfig:{responseMimeType:"application/json",responseSchema:{type:"ARRAY",items:{type:"OBJECT",properties:F,required:Object.keys(F)}}}})});
+  const body=await res.json();
+  if(!res.ok)throw new Error(body.error?.message||res.status);
+  const cand=body.candidates?.[0];
+  if(cand?.finishReason!=="STOP")throw new Error("Answer was incomplete ("+(cand?.finishReason||"no answer")+")");
+  const classes=JSON.parse(cand.content.parts.map(p=>p.text||"").join(""));
+  if(!classes.length)throw new Error("No classes found");
+  const old=await fetch("data.json",{cache:"no-store"});
+  if(!old.ok)throw new Error("Could not load the current data.json, so nothing was changed");
+  const all=(await old.json()).filter(t=>!(t.level===level&&t.term===term));
+  all.push({level,term,classes});result=all;
+  const {groups,problems}=check(classes);
+  $("status").textContent=`${classes.length} classes, ${groups.length} groups. ${problems.length} things to check. Compare the table below with the PDF before publishing.`;
+  $("problems").textContent=problems.join("\n");
+  classes.sort((a,b)=>a.group-b.group||DAYS.indexOf(a.day)-DAYS.indexOf(b.day)||a.odd.localeCompare(b.odd));
+  $("preview").innerHTML=classes.map(r=>`<div class="row"><div class="info"><b>G${esc(r.group)} ${esc(r.day)} ${esc(r.code)} ${esc(r.type)}</b><small>${esc(r.place)}, odd ${esc(r.odd)}, even ${esc(r.even)}</small></div></div>`).join("");
+  $("save").hidden=false;
+ }catch(e){$("status").textContent="Failed: "+e.message}
+ $("go").disabled=false;
+};
+$("save").onclick=()=>{
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(result)],{type:"application/json"}));a.download="data.json";a.click();
+};
+</script>
